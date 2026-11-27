@@ -78,7 +78,21 @@ header.top h1 { font-size: 18px; margin: 0; flex: 1; min-width: 0; }
 .opt.locked { cursor: default; }
 .dd { display: flex; flex-direction: column; gap: 8px; }
 .ddrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
-.ddrow select { width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); min-width: 0; }
+.ddhint { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+.ddleft { overflow-wrap: anywhere; min-width: 0; }
+.drop { min-height: 42px; border: 2px dashed var(--border); border-radius: 8px; padding: 4px; display: flex; align-items: center; min-width: 0; transition: border-color .12s, background .12s; }
+.drop.filled { border-style: solid; }
+.drop.over, .bank.over { border-color: var(--accent); background: var(--surface-2); }
+.ddrow.correct .drop { border-color: var(--ok); }
+.ddrow.wrong .drop { border-color: var(--bad); }
+.ph { color: var(--muted); font-size: 13px; padding: 0 6px; }
+.bank { margin-top: 14px; padding: 10px; border: 2px dashed var(--border); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 8px; min-height: 56px; align-items: flex-start; }
+.chip { display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); cursor: grab; user-select: none; -webkit-user-select: none; max-width: 100%; overflow-wrap: anywhere; box-shadow: 0 1px 2px rgba(0,0,0,.08); font-size: 14px; line-height: 1.35; touch-action: manipulation; }
+.chip:hover { border-color: var(--accent); }
+.chip.placed { width: 100%; }
+.chip.picked { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--surface-2); }
+.chip.dragging { opacity: .35; }
+.ddrow.correct .chip, .ddrow.wrong .chip { cursor: default; box-shadow: none; }
 .ddrow.correct { border-color: var(--ok); background: var(--ok-bg); }
 .ddrow.wrong { border-color: var(--bad); background: var(--bad-bg); }
 .ddrow .fixans { grid-column: 2; font-size: 13px; color: var(--ok); }
@@ -274,15 +288,24 @@ dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff
     const multi = !isDD(q) && q.correctAnswer.length > 1;
     let body = '';
     if (isDD(q)) {
-      const rights = [...new Set(q.pairs.map(p => p.right))].sort((a, b) => a.localeCompare(b));
-      body = `<div class="dd">${q.pairs.map((p, i) => {
-        const v = resp[i] || '';
+      const placed = q.pairs.map((_, i) => resp[i] || '');
+      const pool = seededShuffle(q.pairs.map(p => p.right), (q.key * 7919 + 13) % 233280);
+      for (const v of placed) { if (!v) continue; const k = pool.indexOf(v); if (k >= 0) pool.splice(k, 1); }
+      const pick = view.pick && view.pick.key === q.key ? view.pick : null;
+      const isPicked = (from, j) => pick && pick.from === from && (from !== 'bank' || pick.j === String(j));
+      body = `${revealed ? '' : '<p class="ddhint">Drag each answer onto its match. On a phone, tap an answer, then tap a box. Tap a placed answer to move it or send it back.</p>'}
+      <div class="dd">${q.pairs.map((p, i) => {
+        const v = placed[i];
         const cls = revealed ? (v === p.right ? 'correct' : 'wrong') : '';
-        return `<div class="ddrow ${cls}"><div>${esc(p.left)}</div>
-          <select data-i="${i}" ${revealed ? 'disabled' : ''} aria-label="Match for ${esc(p.left)}">
-            <option value="">Choose…</option>${rights.map(r => `<option ${r === v ? 'selected' : ''}>${esc(r)}</option>`).join('')}
-          </select>${revealed && v !== p.right ? `<div class="fixans">✓ ${esc(p.right)}</div>` : ''}</div>`;
-      }).join('')}</div>`;
+        return `<div class="ddrow ${cls}"><div class="ddleft">${esc(p.left)}</div>
+          <div class="drop ${v ? 'filled' : ''}" data-zone="${i}" aria-label="Answer for ${esc(p.left)}">${v
+            ? `<span class="chip placed ${isPicked(String(i)) ? 'picked' : ''}" ${revealed ? '' : 'draggable="true"'} data-from="${i}" data-val="${esc(v)}">${esc(v)}</span>`
+            : '<span class="ph">Drop answer here</span>'}</div>
+          ${revealed && v !== p.right ? `<div class="fixans">✓ ${esc(p.right)}</div>` : ''}</div>`;
+      }).join('')}</div>
+      ${revealed ? '' : `<div class="bank" data-zone="bank" aria-label="Answers">${pool.length
+        ? pool.map((v, j) => `<span class="chip ${isPicked('bank', j) ? 'picked' : ''}" draggable="true" data-from="bank" data-j="${j}" data-val="${esc(v)}">${esc(v)}</span>`).join('')
+        : '<span class="ph">All answers placed</span>'}</div>`}`;
     } else {
       body = `<div class="opts" role="${multi ? 'group' : 'radiogroup'}">${Object.entries(q.options).map(([k, v]) => {
         const picked = resp.includes(k);
@@ -317,11 +340,28 @@ dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff
     </article>`;
   }
 
+  function ddState(q) {
+    const a = S.answers[q.key];
+    if (a) return a.resp.slice();
+    if (view.draft && view.draft.key === q.key) return view.draft.resp.slice();
+    return q.pairs.map(() => '');
+  }
+  // Move an answer from the bank or a box ("from") into a box or back to the bank ("zone"). Swaps when moving box to filled box.
+  function ddPlace(q, val, from, zone) {
+    const r = ddState(q);
+    if (from !== 'bank') r[+from] = '';
+    if (zone !== 'bank') {
+      const prev = r[+zone];
+      r[+zone] = val;
+      if (prev && from !== 'bank' && from !== zone) r[+from] = prev;
+    }
+    view.draft = { key: q.key, resp: r }; view.pick = null; renderPractice();
+  }
   function readResp(q) {
-    if (isDD(q)) return [...app.querySelectorAll('.dd select')].map(s => s.value);
+    if (isDD(q)) return ddState(q);
     return [...app.querySelectorAll('.opts input:checked')].map(i => i.value);
   }
-  function go(i, list) { if (i < 0 || i >= list.length) return; view.idx = i; view.draft = null; renderPractice(); }
+  function go(i, list) { if (i < 0 || i >= list.length) return; view.idx = i; view.draft = null; view.pick = null; renderPractice(); }
 
   function wirePractice(q, list) {
     $('#filter').onchange = e => { S.filter = e.target.value; save(); view.idx = 0; view.draft = null; renderPractice(); };
@@ -346,7 +386,8 @@ dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff
       img.onerror = () => { img.hidden = true; img.nextElementSibling.hidden = false; };
       img.onclick = () => { const d = $('#zoom'); $('img', d).src = img.src; d.showModal(); };
     }
-    app.querySelectorAll('.opts input, .dd select').forEach(el => el.onchange = () => { view.draft = { key: q.key, resp: readResp(q) }; });
+    app.querySelectorAll('.opts input').forEach(el => el.onchange = () => { view.draft = { key: q.key, resp: readResp(q) }; });
+    if (isDD(q) && !S.answers[q.key]) wireDragDrop(q);
     $('#prev').onclick = () => go(view.idx - 1, list);
     $('#next').onclick = () => go(view.idx + 1, list);
     $('#flag').onclick = () => { if (S.flags[q.key]) delete S.flags[q.key]; else S.flags[q.key] = 1; save(); keepDraft(q); renderPractice(); };
@@ -358,6 +399,38 @@ dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff
     };
     const retry = $('#retry');
     if (retry) retry.onclick = () => { delete S.answers[q.key]; save(); view.draft = null; renderPractice(); };
+  }
+  function wireDragDrop(q) {
+    const card = app.querySelector('.qcard');
+    card.addEventListener('dragstart', e => {
+      const c = e.target.closest && e.target.closest('.chip[draggable="true"]'); if (!c) return;
+      e.dataTransfer.setData('text/plain', JSON.stringify({ from: c.dataset.from, val: c.dataset.val }));
+      e.dataTransfer.effectAllowed = 'move';
+      requestAnimationFrame(() => c.classList.add('dragging'));
+    });
+    card.addEventListener('dragend', e => { if (e.target.classList) e.target.classList.remove('dragging'); card.querySelectorAll('.over').forEach(z => z.classList.remove('over')); });
+    card.querySelectorAll('[data-zone]').forEach(z => {
+      z.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; z.classList.add('over'); });
+      z.addEventListener('dragleave', e => { if (!z.contains(e.relatedTarget)) z.classList.remove('over'); });
+      z.addEventListener('drop', e => {
+        e.preventDefault(); z.classList.remove('over');
+        let d; try { d = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { return; }
+        ddPlace(q, d.val, d.from, z.dataset.zone);
+      });
+    });
+    // Tap / click to place (works on touch screens where HTML drag-and-drop does not)
+    card.addEventListener('click', e => {
+      const chip = e.target.closest('.chip'); const zone = e.target.closest('[data-zone]');
+      const pick = view.pick && view.pick.key === q.key ? view.pick : null;
+      if (chip) {
+        const from = chip.dataset.from;
+        const same = pick && pick.from === from && (from !== 'bank' || pick.j === chip.dataset.j);
+        if (same) { view.pick = null; renderPractice(); return; }
+        if (pick && from !== 'bank') { ddPlace(q, pick.val, pick.from, from); return; }
+        view.pick = { key: q.key, from, val: chip.dataset.val, j: chip.dataset.j }; renderPractice(); return;
+      }
+      if (zone && pick) ddPlace(q, pick.val, pick.from, zone.dataset.zone);
+    });
   }
   function keepDraft(q) { if (!S.answers[q.key]) view.draft = { key: q.key, resp: readResp(q) }; }
 
