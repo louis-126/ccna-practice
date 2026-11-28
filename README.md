@@ -1,6 +1,6 @@
 # CCNA Topic Practice
 
-A static practice site for CCNA 200-301. Pick a topic, then skip, go back, jump to any question, flag questions, and filter by unanswered, wrong or flagged.
+A static practice site for CCNA 200-301. Each topic works like a Moodle quiz: start numbered attempts in Test or Practice mode, skip, jump and flag questions, then submit for a score and review past attempts.
 
 Live: https://louis-126.github.io/ccna-practice/
 

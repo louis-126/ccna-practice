@@ -128,13 +128,48 @@ dialog { border: none; padding: 0; background: transparent; max-width: 96vw; max
 dialog::backdrop { background: rgba(0,0,0,.7); }
 dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff; border-radius: 6px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Quiz pages */
+.panel { padding: 20px; }
+.panel h2 { margin: 0 0 4px; font-size: 20px; }
+.panel h3 { margin: 22px 0 10px; font-size: 15px; }
+.tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.att { width: 100%; border-collapse: collapse; font-size: 14px; }
+.att th, .att td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.att th { font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); font-weight: 600; }
+.att tr.click { cursor: pointer; }
+.att tr.click:hover td { background: var(--surface-2); }
+.att a, .linkbtn { color: var(--accent); text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.att a:hover, .linkbtn:hover { text-decoration: underline; }
+.state-prog { color: var(--flag); font-weight: 600; }
+.pill.prog { background: var(--flag-bg); color: var(--flag); border-color: var(--flag); }
+.pill.best { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+.choices { display: grid; gap: 8px; margin: 6px 0 14px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.choice:hover { background: var(--surface-2); }
+.choice input { margin-top: 4px; flex: none; }
+.choice b { display: block; }
+.choice span { font-size: 13px; color: var(--muted); }
+.fieldlabel { font-size: 13px; font-weight: 600; margin: 14px 0 6px; }
+.scoregrid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; font-size: 14px; margin: 10px 0 0; }
+.scoregrid dt { color: var(--muted); }
+.scoregrid dd { margin: 0; font-weight: 600; }
+.big { font-size: 28px; font-weight: 700; }
+.nav button.a { background: var(--surface-2); border-color: var(--muted); }
+.nav button.p { border-style: dashed; border-color: var(--muted); }
+.legend .la::before { background: var(--surface-2); border-color: var(--muted); }
+.sidehead { font-weight: 600; margin-bottom: 2px; }
+.sidesub { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.btn.wide { width: 100%; }
+.mt { margin-top: 12px; }
+.danger { color: var(--bad); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
     <h1 id="title">CCNA Topic Practice</h1>
-    <button class="btn" id="homeBtn" hidden>← Topics</button>
+    <button class="btn" id="backBtn" hidden>← Back</button>
     <button class="btn" id="themeBtn" title="Toggle light/dark">Theme</button>
   </header>
   <main id="app"></main>
@@ -146,15 +181,24 @@ dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff
 (() => {
   'use strict';
   const Q = window.QUESTIONS || [];
+  const byKey = new Map(Q.map(q => [q.key, q]));
   const TOPICS = ['Network Fundamentals', 'Network Access', 'IP Connectivity', 'IP Services', 'Security Fundamentals', 'Automation and Programmability'];
-  const STORE = 'ccna-practice-v1';
+  const STORE = 'ccna-practice-v2';
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const topicName = t => t === 'ALL' ? 'All topics' : t;
+  const topicQs = t => t === 'ALL' ? Q : Q.filter(q => q.category === t);
 
-  // ---------- persistence (best effort) ----------
+  // ---------- persistence ----------
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
-  let S = Object.assign({ answers: {}, flags: {}, pos: {}, filter: 'all', shuffle: false, order: {}, theme: '' }, load());
+  const S = Object.assign({ theme: '', attempts: {} }, load());
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch { /* storage unavailable */ } };
+  const atts = t => S.attempts[t] || (S.attempts[t] = []);
+  const getAtt = (t, n) => atts(t).find(a => a.n === n);
+  const openAtt = t => atts(t).find(a => !a.finished);
+  const finishedAtts = t => atts(t).filter(a => a.finished);
+  const bestGrade = t => { const f = finishedAtts(t); return f.length ? Math.max(...f.map(a => pct(a))) : null; };
+  const pct = a => a.score.t ? Math.round(a.score.c / a.score.t * 1000) / 10 : 0;
 
   // ---------- theme ----------
   const applyTheme = () => { if (S.theme) document.documentElement.dataset.theme = S.theme; else delete document.documentElement.dataset.theme; };
@@ -164,243 +208,349 @@ dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff
     S.theme = dark ? 'light' : 'dark'; applyTheme(); save();
   };
 
-  // ---------- grading ----------
+  // ---------- formatting ----------
+  const fmtDate = ts => new Date(ts).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const fmtDur = ms => { const s = Math.max(0, Math.round(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return h ? `${h} hr ${m} min` : m ? `${m} min ${sec} sec` : `${sec} sec`; };
+
+  // ---------- questions & grading ----------
   const isDD = q => q.type === 'drag-drop';
   const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
-  function grade(q, resp) {
-    if (isDD(q)) return q.pairs.every((p, i) => resp[i] === p.right);
-    return sameSet(resp, q.correctAnswer);
+  const emptyResp = q => isDD(q) ? q.pairs.map(() => '') : [];
+  const respOf = (a, q) => a.answers[q.key] || emptyResp(q);
+  function grade(q, resp) { return isDD(q) ? q.pairs.every((p, i) => resp[i] === p.right) : sameSet(resp, q.correctAnswer); }
+  function fill(q, resp) {
+    if (isDD(q)) { const n = resp.filter(Boolean).length; return n === 0 ? 'empty' : n === q.pairs.length ? 'full' : 'partial'; }
+    return resp.length ? 'full' : 'empty';
   }
-  const status = q => { const a = S.answers[q.key]; return a ? (a.correct ? 'c' : 'w') : ''; };
-
-  // ---------- question sets ----------
-  function topicQs(topic) { return topic === 'ALL' ? Q : topic === 'REVIEW' ? Q.filter(q => status(q) === 'w' || S.flags[q.key]) : Q.filter(q => q.category === topic); }
+  const revealedFor = (a, q) => !!a.finished || (a.mode === 'immediate' && !!a.checked[q.key]);
+  function qState(a, q) {
+    const resp = respOf(a, q), f = fill(q, resp);
+    const res = revealedFor(a, q) ? (f === 'full' && grade(q, resp) ? 'c' : 'w') : '';
+    return { resp, fill: f, res };
+  }
   function seededShuffle(arr, seed) {
     const a = arr.slice(); let s = seed;
     for (let i = a.length - 1; i > 0; i--) { s = (s * 9301 + 49297) % 233280; const j = Math.floor(s / 233280 * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
     return a;
   }
-  function currentList(topic) {
-    let list = topicQs(topic);
-    if (S.shuffle) { const seed = S.order[topic] ?? (S.order[topic] = Math.floor(Math.random() * 233280)); list = seededShuffle(list, seed); }
-    return list;
-  }
-  function filtered(list) {
-    switch (S.filter) {
-      case 'unanswered': return list.filter(q => !S.answers[q.key]);
-      case 'wrong': return list.filter(q => status(q) === 'w');
-      case 'flagged': return list.filter(q => S.flags[q.key]);
-      default: return list;
-    }
+
+  // ---------- routing (hash) ----------
+  const go = (...parts) => { location.hash = '#/' + parts.map(p => encodeURIComponent(p)).join('/'); };
+  function parseRoute() {
+    const p = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+    const [name, t, n] = p;
+    if (!name) return { name: 'home' };
+    if (name === 'topic' && t) return { name, t };
+    if (['attempt', 'summary', 'review'].includes(name) && t && n) return { name, t, n: +n };
+    return { name: 'home' };
   }
 
-  // ---------- views ----------
-  let view = { name: 'home' };
+  // per-page UI state (not saved)
+  let ui = { filter: 'all', pick: null };
   const app = $('#app');
 
-  function topicStats(list) {
-    let c = 0, w = 0, f = 0;
-    for (const q of list) { const s = status(q); if (s === 'c') c++; else if (s === 'w') w++; if (S.flags[q.key]) f++; }
-    return { n: list.length, c, w, f };
+  function render() {
+    const r = parseRoute();
+    const back = $('#backBtn');
+    back.hidden = r.name === 'home';
+    back.textContent = r.name === 'topic' ? '← Topics' : '← ' + topicName(r.t || '');
+    back.onclick = () => r.name === 'topic' ? go() : go('topic', r.t);
+    if (r.name !== 'home' && !(r.t === 'ALL' || TOPICS.includes(r.t))) { go(); return; }
+    if (r.name === 'home') return renderHome();
+    if (r.name === 'topic') return renderTopic(r.t);
+    const a = getAtt(r.t, r.n);
+    if (!a) { go('topic', r.t); return; }
+    if (r.name === 'attempt') { if (a.finished) { go('review', r.t, a.n); return; } return renderQuestion(r.t, a, false); }
+    if (r.name === 'summary') { if (a.finished) { go('review', r.t, a.n); return; } return renderSummary(r.t, a); }
+    if (r.name === 'review') { if (!a.finished) { go('attempt', r.t, a.n); return; } return renderQuestion(r.t, a, true); }
   }
-  function topicCard(id, name, list) {
-    const t = topicStats(list);
-    const pc = t.n ? t.c / t.n * 100 : 0, pw = t.n ? t.w / t.n * 100 : 0;
-    return `<button class="card topic" data-topic="${esc(id)}">
-      <h3>${esc(name)}</h3>
-      <div class="muted" style="font-size:13px">${t.n} questions</div>
-      <div class="bar" aria-hidden="true"><i class="c" style="width:${pc}%"></i><i class="w" style="width:${pw}%"></i></div>
-      <div class="stats"><span>${t.c} correct</span><span>${t.w} wrong</span><span>${t.n - t.c - t.w} left</span>${t.f ? `<span>${t.f} flagged</span>` : ''}</div>
+  window.addEventListener('hashchange', () => { ui = { filter: 'all', pick: null }; render(); window.scrollTo(0, 0); });
+
+  // ---------- home ----------
+  function topicCard(t) {
+    const n = topicQs(t).length, f = finishedAtts(t), best = bestGrade(t), open = openAtt(t);
+    return `<button class="card topic" data-topic="${esc(t)}">
+      <h3>${esc(topicName(t))}</h3>
+      <div class="muted" style="font-size:13px">${n} questions</div>
+      <div class="bar" aria-hidden="true"><i class="c" style="width:${best ?? 0}%"></i></div>
+      <div class="stats">
+        <span>${f.length ? `${f.length} attempt${f.length > 1 ? 's' : ''}` : 'No attempts yet'}</span>
+        ${best !== null ? `<span class="pill best">Best ${best}%</span>` : ''}
+        ${open ? `<span class="pill prog">Attempt ${open.n} in progress</span>` : ''}
+      </div>
     </button>`;
   }
   function renderHome() {
-    $('#homeBtn').hidden = true; $('#title').textContent = 'CCNA Topic Practice';
-    const review = topicQs('REVIEW');
+    $('#title').textContent = 'CCNA Topic Practice';
     app.innerHTML = `
-      <p class="muted" style="margin-top:0">Pick a topic. You can skip, go back, jump to any question and flag questions to revisit. Progress is saved in this browser.</p>
+      <p class="muted" style="margin-top:0">Pick a topic to see your attempts or start a new one. Progress is saved in this browser.</p>
       <div class="section-title">Topics</div>
-      <div class="grid">${TOPICS.map(t => topicCard(t, t, topicQs(t))).join('')}</div>
-      <div class="section-title">More</div>
-      <div class="grid">
-        ${topicCard('ALL', 'All topics', Q)}
-        ${review.length ? topicCard('REVIEW', 'Review: wrong + flagged', review) : ''}
-      </div>
-      <div class="footer-note">
-        <button class="btn" id="resetAll" style="padding:3px 8px;font-size:12px">Reset all progress</button>
-      </div>`;
-    app.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => openTopic(b.dataset.topic));
-    $('#resetAll').onclick = () => { if (confirm('Clear all answers and flags?')) { S.answers = {}; S.flags = {}; S.pos = {}; S.order = {}; save(); renderHome(); } };
+      <div class="grid">${TOPICS.map(topicCard).join('')}</div>
+      <div class="section-title">Full bank</div>
+      <div class="grid">${topicCard('ALL')}</div>
+      <div class="footer-note"><button class="btn" id="resetAll" style="padding:3px 8px;font-size:12px">Delete all attempts</button></div>`;
+    app.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => go('topic', b.dataset.topic));
+    $('#resetAll').onclick = () => { if (confirm('Delete every attempt in every topic? This cannot be undone.')) { S.attempts = {}; save(); renderHome(); } };
   }
 
-  function openTopic(topic) {
-    view = { name: 'practice', topic, draft: null };
-    const list = filtered(currentList(topic));
-    const savedKey = S.pos[topic];
-    view.idx = Math.max(0, list.findIndex(q => q.key === savedKey));
-    renderPractice();
-    window.scrollTo(0, 0);
+  // ---------- topic page ----------
+  function renderTopic(t) {
+    $('#title').textContent = topicName(t);
+    const list = atts(t), open = openAtt(t), best = bestGrade(t), n = topicQs(t).length;
+    const rows = list.slice().sort((x, y) => x.n - y.n).map(a => a.finished
+      ? `<tr class="click" data-review="${a.n}"><td>${a.n}</td><td>Finished</td><td>${a.mode === 'immediate' ? 'Practice' : 'Test'}</td><td>${fmtDate(a.started)}</td><td>${fmtDur(a.finished - a.started)}</td><td>${a.score.c} / ${a.score.t}</td><td><b>${pct(a)}%</b></td><td><a href="#/review/${encodeURIComponent(t)}/${a.n}">Review</a></td></tr>`
+      : `<tr class="click" data-cont="${a.n}"><td>${a.n}</td><td class="state-prog">In progress</td><td>${a.mode === 'immediate' ? 'Practice' : 'Test'}</td><td>${fmtDate(a.started)}</td><td>—</td><td>${answeredCount(a)} / ${a.order.length} answered</td><td>—</td><td><a href="#/attempt/${encodeURIComponent(t)}/${a.n}">Continue</a></td></tr>`).join('');
+    app.innerHTML = `<div class="card panel">
+      <h2>${esc(topicName(t))}</h2>
+      <div class="muted">${n} questions · Grading: each question is worth 1 mark</div>
+      ${list.length ? `
+        <h3>Summary of your previous attempts</h3>
+        <div class="tablewrap"><table class="att"><thead><tr><th>Attempt</th><th>State</th><th>Mode</th><th>Started</th><th>Time taken</th><th>Marks</th><th>Grade</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${best !== null ? `<p>Highest grade: <b>${best}%</b></p>` : ''}` : '<p class="muted">You have not attempted this topic yet.</p>'}
+      ${open ? `
+        <div class="mt"><button class="btn primary" id="cont">Continue attempt ${open.n}</button>
+        <button class="btn" id="submitOpen">Submit attempt ${open.n} now</button></div>` : `
+        <h3>${list.length ? 'Start a new attempt' : 'Start your first attempt'}</h3>
+        <div class="fieldlabel">Feedback</div>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="mode" value="deferred" checked><div><b>Test mode</b><span>Answer everything, change answers freely, then submit to see your score and the answers.</span></div></label>
+          <label class="choice"><input type="radio" name="mode" value="immediate"><div><b>Practice mode</b><span>Check each answer as you go and see the explanation straight away.</span></div></label>
+        </div>
+        <div class="fieldlabel">Question order</div>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="order" value="fixed" checked><div><b>In order</b></div></label>
+          <label class="choice"><input type="radio" name="order" value="shuffle"><div><b>Shuffled</b></div></label>
+        </div>
+        <button class="btn primary" id="start">${list.length ? `Start attempt ${nextN(t)}` : 'Attempt quiz'}</button>`}
+      ${list.length ? `<div class="footer-note"><button class="linkbtn danger" id="clearT">Delete all attempts for this topic</button></div>` : ''}
+    </div>`;
+    app.querySelectorAll('tr[data-review]').forEach(tr => tr.onclick = e => { if (e.target.tagName !== 'A') go('review', t, tr.dataset.review); });
+    app.querySelectorAll('tr[data-cont]').forEach(tr => tr.onclick = e => { if (e.target.tagName !== 'A') go('attempt', t, tr.dataset.cont); });
+    if (open) {
+      $('#cont').onclick = () => go('attempt', t, open.n);
+      $('#submitOpen').onclick = () => { if (confirm(submitMsg(open))) { finish(open); go('review', t, open.n); } };
+    } else {
+      $('#start').onclick = () => {
+        const mode = $('input[name=mode]:checked').value, shuffle = $('input[name=order]:checked').value === 'shuffle';
+        const keys = topicQs(t).map(q => q.key);
+        const a = { n: nextN(t), mode, order: shuffle ? seededShuffle(keys, Math.floor(Math.random() * 233280)) : keys,
+          answers: {}, checked: {}, flags: {}, cur: keys.length ? (shuffle ? null : keys[0]) : null, started: Date.now(), finished: null, score: null };
+        if (a.cur === null) a.cur = a.order[0];
+        atts(t).push(a); save(); go('attempt', t, a.n);
+      };
+    }
+    const c = $('#clearT');
+    if (c) c.onclick = () => { if (confirm(`Delete all ${list.length} attempt(s) for ${topicName(t)}? This cannot be undone.`)) { S.attempts[t] = []; save(); renderTopic(t); } };
+  }
+  const nextN = t => atts(t).reduce((m, a) => Math.max(m, a.n), 0) + 1;
+  const answeredCount = a => a.order.filter(k => fill(byKey.get(k), respOf(a, byKey.get(k))) === 'full').length;
+  const submitMsg = a => { const left = a.order.length - answeredCount(a);
+    return `Submit all your answers and finish attempt ${a.n}?${left ? `\n\n${left} question(s) are not answered and will be marked wrong.` : ''}\n\nYou will not be able to change your answers after this.`; };
+  function finish(a) {
+    let c = 0; for (const k of a.order) { const q = byKey.get(k); if (!q) continue; const r = respOf(a, q); if (fill(q, r) === 'full' && grade(q, r)) c++; }
+    a.finished = Date.now(); a.score = { c, t: a.order.length }; save();
   }
 
-  function renderPractice() {
-    const { topic } = view;
-    $('#homeBtn').hidden = false;
-    $('#title').textContent = topic === 'ALL' ? 'All topics' : topic === 'REVIEW' ? 'Review: wrong + flagged' : topic;
-    const full = currentList(topic);
-    const list = filtered(full);
-    if (view.idx >= list.length) view.idx = Math.max(0, list.length - 1);
-    const q = list[view.idx];
-    if (q) { S.pos[topic] = q.key; save(); }
-    const st = topicStats(full);
+  // ---------- summary (before submit) ----------
+  function renderSummary(t, a) {
+    $('#title').textContent = `${topicName(t)} · Attempt ${a.n}`;
+    const rows = a.order.map((k, i) => {
+      const q = byKey.get(k), st = qState(a, q);
+      const status = st.res === 'c' ? 'Correct' : st.res === 'w' ? 'Incorrect' : st.fill === 'full' ? 'Answer saved' : st.fill === 'partial' ? 'Incomplete answer' : '<span class="muted">Not yet answered</span>';
+      return `<tr class="click" data-k="${k}"><td>${i + 1}</td><td>${status}</td><td>${a.flags[k] ? '⚑ Flagged' : ''}</td></tr>`;
+    }).join('');
+    const left = a.order.length - answeredCount(a);
+    app.innerHTML = `<div class="card panel">
+      <h2>Summary of attempt ${a.n}</h2>
+      <div class="muted">${answeredCount(a)} of ${a.order.length} answered${left ? ` · ${left} not answered` : ''}</div>
+      <div class="mt"><button class="btn" id="ret">Return to attempt</button> <button class="btn primary" id="submit">Submit all and finish</button></div>
+      <div class="tablewrap mt"><table class="att"><thead><tr><th>Question</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="mt"><button class="btn" id="ret2">Return to attempt</button> <button class="btn primary" id="submit2">Submit all and finish</button></div>
+    </div>`;
+    const ret = () => go('attempt', t, a.n);
+    const submit = () => { if (confirm(submitMsg(a))) { finish(a); go('review', t, a.n); } };
+    $('#ret').onclick = ret; $('#ret2').onclick = ret; $('#submit').onclick = submit; $('#submit2').onclick = submit;
+    app.querySelectorAll('tr[data-k]').forEach(tr => tr.onclick = () => { a.cur = +tr.dataset.k; save(); go('attempt', t, a.n); });
+  }
 
+  // ---------- question view (attempt + review) ----------
+  function filteredKeys(a, review) {
+    return a.order.filter(k => {
+      const q = byKey.get(k); if (!q) return false; const st = qState(a, q);
+      switch (ui.filter) {
+        case 'unanswered': return st.fill !== 'full';
+        case 'flagged': return !!a.flags[k];
+        case 'wrong': return st.res === 'w';
+        case 'correct': return st.res === 'c';
+        default: return true;
+      }
+    });
+  }
+
+  function renderQuestion(t, a, review) {
+    $('#title').textContent = `${topicName(t)} · Attempt ${a.n}${review ? ' review' : ''}`;
+    const list = filteredKeys(a, review);
+    let idx = list.indexOf(a.cur);
+    if (idx < 0) { idx = 0; }
+    const k = list[idx], q = k !== undefined ? byKey.get(k) : null;
+    if (q && a.cur !== k && !review) { a.cur = k; save(); }
+    if (q && review) a.cur = k;
+
+    const filters = review
+      ? [['all', 'All questions'], ['wrong', 'Incorrect'], ['correct', 'Correct'], ['flagged', 'Flagged']]
+      : a.mode === 'immediate'
+        ? [['all', 'All questions'], ['unanswered', 'Not answered'], ['wrong', 'Incorrect'], ['flagged', 'Flagged']]
+        : [['all', 'All questions'], ['unanswered', 'Not answered'], ['flagged', 'Flagged']];
+    const navCls = key => { const st = qState(a, byKey.get(key)); return st.res || (st.fill === 'full' ? 'a' : st.fill === 'partial' ? 'p' : ''); };
+    const scoreBlock = review ? `
+      <dl class="scoregrid">
+        <dt>Started</dt><dd>${fmtDate(a.started)}</dd>
+        <dt>Completed</dt><dd>${fmtDate(a.finished)}</dd>
+        <dt>Time taken</dt><dd>${fmtDur(a.finished - a.started)}</dd>
+        <dt>Marks</dt><dd>${a.score.c} / ${a.score.t}</dd>
+        <dt>Grade</dt><dd class="big">${pct(a)}%</dd>
+      </dl>` : `<div class="sidesub">${answeredCount(a)} of ${a.order.length} answered · ${a.mode === 'immediate' ? 'Practice mode' : 'Test mode'}</div>`;
     const side = `
       <aside class="card side">
-        <div class="block">
+        <div class="sidehead">Attempt ${a.n}</div>
+        ${scoreBlock}
+        <div class="block mt">
           <label for="filter">Show</label>
-          <select id="filter">
-            ${[['all', 'All questions'], ['unanswered', 'Unanswered'], ['wrong', 'Wrong'], ['flagged', 'Flagged']]
-              .map(([v, l]) => `<option value="${v}" ${S.filter === v ? 'selected' : ''}>${l}</option>`).join('')}
-          </select>
-        </div>
-        <div class="block row">
-          <label class="row" style="margin:0;color:var(--text)"><input type="checkbox" id="shuffle" ${S.shuffle ? 'checked' : ''}> Shuffle order</label>
+          <select id="filter">${filters.map(([v, l]) => `<option value="${v}" ${ui.filter === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         </div>
         <div class="block">
-          <label for="jump">Jump to question (1–${list.length || 0})</label>
-          <div class="row"><input type="number" id="jump" min="1" max="${list.length}" value="${list.length ? view.idx + 1 : ''}"><button class="btn" id="go">Go</button></div>
+          <label for="jump">Jump to question (1–${list.length})</label>
+          <div class="row"><input type="number" id="jump" min="1" max="${list.length}" value="${list.length ? idx + 1 : ''}"><button class="btn" id="goq">Go</button></div>
         </div>
-        <div class="stats" style="margin-top:12px"><span>${st.c} correct</span><span>${st.w} wrong</span><span>${st.n - st.c - st.w} left</span></div>
-        <div class="nav" id="nav" role="list" aria-label="Questions">
-          ${list.map((x, i) => `<button role="listitem" data-i="${i}" class="${status(x)} ${S.flags[x.key] ? 'f' : ''} ${i === view.idx ? 'cur' : ''}" title="Question ${i + 1}">${i + 1}</button>`).join('')}
+        <div class="nav" id="nav" aria-label="Questions">
+          ${list.map((x, i) => `<button data-i="${i}" class="${navCls(x)} ${a.flags[x] ? 'f' : ''} ${i === idx ? 'cur' : ''}" title="Question ${a.order.indexOf(x) + 1}">${a.order.indexOf(x) + 1}</button>`).join('')}
         </div>
-        <div class="legend"><span class="lc">correct</span><span class="lw">wrong</span><span class="lf">flagged</span></div>
-        <div class="block" style="margin-top:12px"><button class="btn" id="resetTopic" style="width:100%">Reset this topic</button></div>
+        <div class="legend">${review || a.mode === 'immediate' ? '<span class="lc">correct</span><span class="lw">wrong</span>' : ''}${review ? '' : '<span class="la">answered</span>'}<span class="lf">flagged</span></div>
+        <div class="block mt">${review
+          ? `<button class="btn primary wide" id="endReview">Finish review</button>`
+          : `<button class="btn primary wide" id="finishBtn">Finish attempt…</button>`}</div>
       </aside>`;
-
-    const main = q ? questionHTML(q, list) : `<div class="card empty"><p>No questions match “${esc(S.filter)}”.</p><button class="btn" id="showAll">Show all questions</button></div>`;
+    const main = q ? questionHTML(q, a, review, idx, list.length) : `<div class="card empty"><p>No questions match this filter.</p><button class="btn" id="showAll">Show all questions</button></div>`;
     app.innerHTML = `<div class="layout"><section>${main}</section>${side}</div>`;
-    wirePractice(q, list);
+    wire(t, a, review, q, list, idx);
   }
 
-  function questionHTML(q, list) {
-    const ans = S.answers[q.key];
-    const revealed = !!ans;
-    const resp = revealed ? ans.resp : (view.draft && view.draft.key === q.key ? view.draft.resp : (isDD(q) ? [] : []));
+  function questionHTML(q, a, review, idx, total) {
+    const revealed = revealedFor(a, q);
+    const resp = respOf(a, q);
     const multi = !isDD(q) && q.correctAnswer.length > 1;
-    let body = '';
+    const number = a.order.indexOf(q.key) + 1;
+    let body;
     if (isDD(q)) {
       const placed = q.pairs.map((_, i) => resp[i] || '');
       const pool = seededShuffle(q.pairs.map(p => p.right), (q.key * 7919 + 13) % 233280);
-      for (const v of placed) { if (!v) continue; const k = pool.indexOf(v); if (k >= 0) pool.splice(k, 1); }
-      const pick = view.pick && view.pick.key === q.key ? view.pick : null;
+      for (const v of placed) { if (!v) continue; const j = pool.indexOf(v); if (j >= 0) pool.splice(j, 1); }
+      const pick = ui.pick && ui.pick.key === q.key ? ui.pick : null;
       const isPicked = (from, j) => pick && pick.from === from && (from !== 'bank' || pick.j === String(j));
       body = `${revealed ? '' : '<p class="ddhint">Drag each answer onto its match. On a phone, tap an answer, then tap a box. Tap a placed answer to move it or send it back.</p>'}
       <div class="dd">${q.pairs.map((p, i) => {
         const v = placed[i];
         const cls = revealed ? (v === p.right ? 'correct' : 'wrong') : '';
         return `<div class="ddrow ${cls}"><div class="ddleft">${esc(p.left)}</div>
-          <div class="drop ${v ? 'filled' : ''}" data-zone="${i}" aria-label="Answer for ${esc(p.left)}">${v
+          <div class="drop ${v ? 'filled' : ''}" data-zone="${i}">${v
             ? `<span class="chip placed ${isPicked(String(i)) ? 'picked' : ''}" ${revealed ? '' : 'draggable="true"'} data-from="${i}" data-val="${esc(v)}">${esc(v)}</span>`
-            : '<span class="ph">Drop answer here</span>'}</div>
+            : `<span class="ph">${revealed ? 'Not answered' : 'Drop answer here'}</span>`}</div>
           ${revealed && v !== p.right ? `<div class="fixans">✓ ${esc(p.right)}</div>` : ''}</div>`;
       }).join('')}</div>
-      ${revealed ? '' : `<div class="bank" data-zone="bank" aria-label="Answers">${pool.length
+      ${revealed ? '' : `<div class="bank" data-zone="bank">${pool.length
         ? pool.map((v, j) => `<span class="chip ${isPicked('bank', j) ? 'picked' : ''}" draggable="true" data-from="bank" data-j="${j}" data-val="${esc(v)}">${esc(v)}</span>`).join('')
         : '<span class="ph">All answers placed</span>'}</div>`}`;
     } else {
-      body = `<div class="opts" role="${multi ? 'group' : 'radiogroup'}">${Object.entries(q.options).map(([k, v]) => {
-        const picked = resp.includes(k);
+      body = `<div class="opts" role="${multi ? 'group' : 'radiogroup'}">${Object.entries(q.options).map(([key, v]) => {
+        const picked = resp.includes(key);
         let cls = '';
-        if (revealed) { if (q.correctAnswer.includes(k)) cls = 'correct'; else if (picked) cls = 'wrong'; cls += ' locked'; }
-        return `<label class="opt ${cls}"><input type="${multi ? 'checkbox' : 'radio'}" name="opt" value="${k}" ${picked ? 'checked' : ''} ${revealed ? 'disabled' : ''}>
-          <span class="letter">${k}.</span><span class="otext">${esc(v)}</span></label>`;
+        if (revealed) { if (q.correctAnswer.includes(key)) cls = 'correct'; else if (picked) cls = 'wrong'; cls += ' locked'; }
+        return `<label class="opt ${cls}"><input type="${multi ? 'checkbox' : 'radio'}" name="opt" value="${key}" ${picked ? 'checked' : ''} ${revealed ? 'disabled' : ''}>
+          <span class="letter">${key}.</span><span class="otext">${esc(v)}</span></label>`;
       }).join('')}</div>`;
     }
-    const result = revealed ? `<div class="result ${ans.correct ? 'ok' : 'bad'}" role="status">
-        <strong>${ans.correct ? 'Correct' : 'Incorrect'}${!isDD(q) ? ` · Answer: ${q.correctAnswer.join(', ')}` : ''}</strong>
+    let result = '';
+    if (revealed) {
+      const st = qState(a, q);
+      const label = st.res === 'c' ? 'Correct' : st.fill === 'empty' ? 'Not answered' : 'Incorrect';
+      result = `<div class="result ${st.res === 'c' ? 'ok' : 'bad'}" role="status">
+        <strong>${label}${!isDD(q) ? ` · Answer: ${q.correctAnswer.join(', ')}` : ''}</strong>
         ${q.explanation ? `<p>${esc(q.explanation)}</p>` : '<p class="muted">No explanation available for this question.</p>'}
-      </div>` : '';
-    const img = q.image ? `<div class="exhibit"><img src="${esc(q.image)}" alt="Exhibit for question ${esc(q.id)}" loading="lazy"><div class="missing" hidden>Exhibit image not available for this question.</div></div>` : '';
-    const flagged = !!S.flags[q.key];
+      </div>`;
+    }
+    const img = q.image ? `<div class="exhibit"><img src="${esc(q.image)}" alt="Exhibit for question ${number}" loading="lazy"><div class="missing" hidden>Exhibit image not available.</div></div>` : '';
+    const flagged = !!a.flags[q.key];
+    const last = idx >= total - 1;
+    const canCheck = !review && a.mode === 'immediate' && !revealed;
     return `<article class="card qcard">
-      <div class="qmeta"><span>Question ${view.idx + 1} of ${list.length}</span>
-        ${view.topic === 'ALL' || view.topic === 'REVIEW' ? `<span class="pill">${esc(q.category)}</span>` : ''}
-        ${q.difficulty ? `<span class="pill">${esc(q.difficulty)}</span>` : ''}
+      <div class="qmeta"><span>Question ${number} of ${a.order.length}</span>
+        ${a.order.length !== total ? `<span class="pill">${idx + 1} of ${total} shown</span>` : ''}
+        ${q.category !== undefined && !TOPICS.includes(parseRoute().t) ? `<span class="pill">${esc(q.category)}</span>` : ''}
         ${multi ? `<span class="pill">Choose ${q.correctAnswer.length}</span>` : ''}
-        <span class="muted">#${esc(q.id)}</span></div>
+        ${!review && !revealed && fill(q, resp) === 'full' ? '<span class="pill">Answer saved</span>' : ''}</div>
       <p class="qtext">${esc(q.question)}</p>
       ${img}${body}${result}
       <div class="actions">
-        <button class="btn" id="prev" ${view.idx === 0 ? 'disabled' : ''}>← Prev</button>
-        ${revealed ? `<button class="btn" id="retry">Try again</button>` : `<button class="btn primary" id="check">Check answer</button>`}
-        <button class="btn ${flagged ? 'flagged' : ''}" id="flag" aria-pressed="${flagged}">${flagged ? '⚑ Flagged' : '⚐ Flag'}</button>
+        <button class="btn" id="prev" ${idx === 0 ? 'disabled' : ''}>← Previous</button>
+        ${canCheck ? `<button class="btn primary" id="check">Check</button>` : ''}
+        ${review ? '' : `<button class="btn ${flagged ? 'flagged' : ''}" id="flag" aria-pressed="${flagged}">${flagged ? '⚑ Flagged' : '⚐ Flag'}</button>`}
         <span class="spacer"></span>
-        <button class="btn ${revealed ? 'primary' : ''}" id="next" ${view.idx >= list.length - 1 ? 'disabled' : ''}>${revealed ? 'Next →' : 'Skip →'}</button>
+        ${last
+          ? (review ? `<button class="btn primary" id="endReview2">Finish review</button>` : `<button class="btn primary" id="finish2">Finish attempt…</button>`)
+          : `<button class="btn ${review || revealed ? 'primary' : ''}" id="next">Next →</button>`}
       </div>
-      <div class="kbd"><kbd>←</kbd> <kbd>→</kbd> move · <kbd>1</kbd>–<kbd>6</kbd> pick option · <kbd>Enter</kbd> check · <kbd>F</kbd> flag</div>
+      <div class="kbd"><kbd>←</kbd> <kbd>→</kbd> move${review ? '' : ` · <kbd>1</kbd>–<kbd>6</kbd> pick option${canCheck ? ' · <kbd>Enter</kbd> check' : ''} · <kbd>F</kbd> flag`}</div>
     </article>`;
   }
 
-  function ddState(q) {
-    const a = S.answers[q.key];
-    if (a) return a.resp.slice();
-    if (view.draft && view.draft.key === q.key) return view.draft.resp.slice();
-    return q.pairs.map(() => '');
-  }
-  // Move an answer from the bank or a box ("from") into a box or back to the bank ("zone"). Swaps when moving box to filled box.
-  function ddPlace(q, val, from, zone) {
-    const r = ddState(q);
-    if (from !== 'bank') r[+from] = '';
-    if (zone !== 'bank') {
-      const prev = r[+zone];
-      r[+zone] = val;
-      if (prev && from !== 'bank' && from !== zone) r[+from] = prev;
-    }
-    view.draft = { key: q.key, resp: r }; view.pick = null; renderPractice();
-  }
-  function readResp(q) {
-    if (isDD(q)) return ddState(q);
-    return [...app.querySelectorAll('.opts input:checked')].map(i => i.value);
-  }
-  function go(i, list) { if (i < 0 || i >= list.length) return; view.idx = i; view.draft = null; view.pick = null; renderPractice(); }
-
-  function wirePractice(q, list) {
-    $('#filter').onchange = e => { S.filter = e.target.value; save(); view.idx = 0; view.draft = null; renderPractice(); };
-    $('#shuffle').onchange = e => {
-      S.shuffle = e.target.checked; S.order = {}; save();
-      const key = q && q.key; const nl = filtered(currentList(view.topic));
-      view.idx = Math.max(0, nl.findIndex(x => x.key === key)); renderPractice();
-    };
-    const jump = () => { const n = parseInt($('#jump').value, 10); if (n >= 1 && n <= list.length) go(n - 1, list); };
-    $('#go').onclick = jump; $('#jump').onkeydown = e => { if (e.key === 'Enter') jump(); };
-    $('#nav').onclick = e => { const b = e.target.closest('button[data-i]'); if (b) go(+b.dataset.i, list); };
+  function wire(t, a, review, q, list, idx) {
+    const moveTo = i => { if (i < 0 || i >= list.length) return; a.cur = list[i]; if (!review) save(); ui.pick = null; renderQuestion(t, a, review); window.scrollTo({ top: 0 }); };
+    $('#filter').onchange = e => { ui.filter = e.target.value; ui.pick = null; renderQuestion(t, a, review); };
+    const jump = () => { const n = parseInt($('#jump').value, 10); if (n >= 1 && n <= list.length) moveTo(n - 1); };
+    $('#goq').onclick = jump; $('#jump').onkeydown = e => { if (e.key === 'Enter') jump(); };
+    $('#nav').onclick = e => { const b = e.target.closest('button[data-i]'); if (b) moveTo(+b.dataset.i); };
     const cur = $('#nav .cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
-    $('#resetTopic').onclick = () => {
-      if (!confirm('Clear answers and flags for this topic?')) return;
-      for (const x of topicQs(view.topic)) { delete S.answers[x.key]; delete S.flags[x.key]; }
-      delete S.order[view.topic]; save(); view.idx = 0; renderPractice();
-    };
-    if (!q) { $('#showAll').onclick = () => { S.filter = 'all'; save(); renderPractice(); }; return; }
+    const toSummary = () => go('summary', t, a.n);
+    const endReview = () => go('topic', t);
+    for (const id of ['finishBtn', 'finish2']) { const b = $('#' + id); if (b) b.onclick = toSummary; }
+    for (const id of ['endReview', 'endReview2']) { const b = $('#' + id); if (b) b.onclick = endReview; }
+    if (!q) { $('#showAll').onclick = () => { ui.filter = 'all'; renderQuestion(t, a, review); }; return; }
 
     const img = app.querySelector('.exhibit img');
     if (img) {
       img.onerror = () => { img.hidden = true; img.nextElementSibling.hidden = false; };
       img.onclick = () => { const d = $('#zoom'); $('img', d).src = img.src; d.showModal(); };
     }
-    app.querySelectorAll('.opts input').forEach(el => el.onchange = () => { view.draft = { key: q.key, resp: readResp(q) }; });
-    if (isDD(q) && !S.answers[q.key]) wireDragDrop(q);
-    $('#prev').onclick = () => go(view.idx - 1, list);
-    $('#next').onclick = () => go(view.idx + 1, list);
-    $('#flag').onclick = () => { if (S.flags[q.key]) delete S.flags[q.key]; else S.flags[q.key] = 1; save(); keepDraft(q); renderPractice(); };
+    $('#prev').onclick = () => moveTo(idx - 1);
+    const next = $('#next'); if (next) next.onclick = () => moveTo(idx + 1);
+    if (review) return;
+
+    const locked = revealedFor(a, q);
+    const flag = $('#flag');
+    flag.onclick = () => { if (a.flags[q.key]) delete a.flags[q.key]; else a.flags[q.key] = 1; save(); renderQuestion(t, a, review); };
+    if (!locked) {
+      app.querySelectorAll('.opts input').forEach(el => el.onchange = () => {
+        a.answers[q.key] = [...app.querySelectorAll('.opts input:checked')].map(i => i.value); save();
+        const meta = $('.qmeta'); if (meta && !meta.textContent.includes('Answer saved') && a.answers[q.key].length) renderQuestion(t, a, review);
+      });
+      if (isDD(q)) wireDragDrop(t, a, q);
+    }
     const check = $('#check');
     if (check) check.onclick = () => {
-      const resp = readResp(q);
-      if (isDD(q) ? resp.some(v => !v) : !resp.length) { check.textContent = isDD(q) ? 'Match every item first' : 'Pick an answer first'; return; }
-      S.answers[q.key] = { resp, correct: grade(q, resp) }; save(); view.draft = null; renderPractice();
+      if (fill(q, respOf(a, q)) !== 'full') { check.textContent = isDD(q) ? 'Match every item first' : 'Pick an answer first'; return; }
+      a.checked[q.key] = true; save(); renderQuestion(t, a, review);
     };
-    const retry = $('#retry');
-    if (retry) retry.onclick = () => { delete S.answers[q.key]; save(); view.draft = null; renderPractice(); };
   }
-  function wireDragDrop(q) {
+
+  // ---------- drag and drop ----------
+  function ddPlace(t, a, q, val, from, zone) {
+    const r = respOf(a, q).slice();
+    if (from !== 'bank') r[+from] = '';
+    if (zone !== 'bank') { const prev = r[+zone]; r[+zone] = val; if (prev && from !== 'bank' && from !== zone) r[+from] = prev; }
+    a.answers[q.key] = r; save(); ui.pick = null; renderQuestion(t, a, false);
+  }
+  function wireDragDrop(t, a, q) {
     const card = app.querySelector('.qcard');
     card.addEventListener('dragstart', e => {
       const c = e.target.closest && e.target.closest('.chip[draggable="true"]'); if (!c) return;
@@ -415,45 +565,40 @@ dialog img { max-width: 96vw; max-height: 92vh; display: block; background: #fff
       z.addEventListener('drop', e => {
         e.preventDefault(); z.classList.remove('over');
         let d; try { d = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { return; }
-        ddPlace(q, d.val, d.from, z.dataset.zone);
+        ddPlace(t, a, q, d.val, d.from, z.dataset.zone);
       });
     });
-    // Tap / click to place (works on touch screens where HTML drag-and-drop does not)
     card.addEventListener('click', e => {
       const chip = e.target.closest('.chip'); const zone = e.target.closest('[data-zone]');
-      const pick = view.pick && view.pick.key === q.key ? view.pick : null;
+      const pick = ui.pick && ui.pick.key === q.key ? ui.pick : null;
       if (chip) {
         const from = chip.dataset.from;
         const same = pick && pick.from === from && (from !== 'bank' || pick.j === chip.dataset.j);
-        if (same) { view.pick = null; renderPractice(); return; }
-        if (pick && from !== 'bank') { ddPlace(q, pick.val, pick.from, from); return; }
-        view.pick = { key: q.key, from, val: chip.dataset.val, j: chip.dataset.j }; renderPractice(); return;
+        if (same) { ui.pick = null; renderQuestion(t, a, false); return; }
+        if (pick && from !== 'bank') { ddPlace(t, a, q, pick.val, pick.from, from); return; }
+        ui.pick = { key: q.key, from, val: chip.dataset.val, j: chip.dataset.j }; renderQuestion(t, a, false); return;
       }
-      if (zone && pick) ddPlace(q, pick.val, pick.from, zone.dataset.zone);
+      if (zone && pick) ddPlace(t, a, q, pick.val, pick.from, zone.dataset.zone);
     });
   }
-  function keepDraft(q) { if (!S.answers[q.key]) view.draft = { key: q.key, resp: readResp(q) }; }
 
   // ---------- keyboard ----------
   document.addEventListener('keydown', e => {
-    if (view.name !== 'practice' || $('#zoom').open) return;
-    const t = e.target; if (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type === 'number')) return;
+    const r = parseRoute();
+    if ((r.name !== 'attempt' && r.name !== 'review') || $('#zoom').open) return;
+    const tg = e.target; if (tg.tagName === 'SELECT' || (tg.tagName === 'INPUT' && tg.type === 'number')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const click = id => { const b = $('#' + id); if (b && !b.disabled) { e.preventDefault(); b.click(); } };
+    const click = id => { const b = $('#' + id); if (b && !b.disabled) { e.preventDefault(); b.click(); return true; } return false; };
     if (e.key === 'ArrowRight') click('next');
     else if (e.key === 'ArrowLeft') click('prev');
-    else if (e.key === 'Enter' && t.tagName !== 'BUTTON') click($('#check') ? 'check' : 'next');
+    else if (e.key === 'Enter' && tg.tagName !== 'BUTTON') click('check');
     else if (e.key === 'f' || e.key === 'F') click('flag');
-    else if (/^[1-6]$/.test(e.key)) {
-      const inputs = app.querySelectorAll('.opts input:not(:disabled)'); const el = inputs[+e.key - 1];
-      if (el) { e.preventDefault(); el.click(); }
-    }
+    else if (/^[1-6]$/.test(e.key)) { const el = app.querySelectorAll('.opts input:not(:disabled)')[+e.key - 1]; if (el) { e.preventDefault(); el.click(); } }
   });
   $('#zoom').onclick = () => $('#zoom').close();
-  $('#homeBtn').onclick = () => { view = { name: 'home' }; renderHome(); };
 
   if (!Q.length) app.innerHTML = '<div class="card empty">questions.js failed to load.</div>';
-  else renderHome();
+  else render();
 })();
 </script>
 </body>
