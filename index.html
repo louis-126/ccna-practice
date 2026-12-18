@@ -182,7 +182,7 @@ table.att { width: 100%; border-collapse: collapse; font-size: 14px; }
   'use strict';
   const Q = window.QUESTIONS || [];
   const byKey = new Map(Q.map(q => [q.key, q]));
-  const TOPICS = ['Network Fundamentals', 'Network Access', 'IP Connectivity', 'IP Services', 'Security Fundamentals', 'Automation and Programmability'];
+  const TOPICS = ['Network Fundamentals', 'Network Access', 'IP Connectivity', 'IP Services', 'Security Fundamentals', 'Automation and Programmability', 'Extra Practice'];
   const STORE = 'ccna-practice-v2';
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
