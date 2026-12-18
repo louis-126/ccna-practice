@@ -7,7 +7,7 @@ Live: https://louis-126.github.io/ccna-practice/
 ## Files
 
 - `index.html` – the whole app (no build step, no dependencies)
-- `questions.js` – 664 questions (including 50 original Extra Practice questions)
+- `questions.js` – 774 questions: 614 in the six CCNA topics, plus 160 original questions in Extra Practice, Subnetting Drills and Troubleshooting Scenarios
 - `images/` – exhibit images
 
 ## Run locally

@@ -64,6 +64,7 @@ header.top h1 { font-size: 18px; margin: 0; flex: 1; min-width: 0; }
 .qmeta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
 .pill { border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; }
 .qtext { font-size: 16px; margin: 0 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cli { margin: 0 0 14px; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, "Courier New", monospace; overflow-x: auto; white-space: pre; }
 .exhibit { margin: 0 0 14px; }
 .exhibit img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: zoom-in; display: block; }
 .exhibit .missing { padding: 12px; border: 1px dashed var(--border); border-radius: 6px; color: var(--muted); font-size: 14px; }
@@ -182,12 +183,14 @@ table.att { width: 100%; border-collapse: collapse; font-size: 14px; }
   'use strict';
   const Q = window.QUESTIONS || [];
   const byKey = new Map(Q.map(q => [q.key, q]));
-  const TOPICS = ['Network Fundamentals', 'Network Access', 'IP Connectivity', 'IP Services', 'Security Fundamentals', 'Automation and Programmability', 'Extra Practice'];
+  const CORE = ['Network Fundamentals', 'Network Access', 'IP Connectivity', 'IP Services', 'Security Fundamentals', 'Automation and Programmability'];
+  const EXTRA = ['Extra Practice', 'Subnetting Drills', 'Troubleshooting Scenarios'];
+  const TOPICS = [...CORE, ...EXTRA];
   const STORE = 'ccna-practice-v2';
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const topicName = t => t === 'ALL' ? 'All topics' : t;
-  const topicQs = t => t === 'ALL' ? Q : Q.filter(q => q.category === t);
+  const topicQs = t => t === 'ALL' ? Q.filter(q => CORE.includes(q.category)) : Q.filter(q => q.category === t);
 
   // ---------- persistence ----------
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } };
@@ -286,9 +289,11 @@ table.att { width: 100%; border-collapse: collapse; font-size: 14px; }
     app.innerHTML = `
       <p class="muted" style="margin-top:0">Pick a topic to see your attempts or start a new one. Progress is saved in this browser.</p>
       <div class="section-title">Topics</div>
-      <div class="grid">${TOPICS.map(topicCard).join('')}</div>
+      <div class="grid">${CORE.map(topicCard).join('')}</div>
       <div class="section-title">Full bank</div>
       <div class="grid">${topicCard('ALL')}</div>
+      <div class="section-title">Extra practice</div>
+      <div class="grid">${EXTRA.map(topicCard).join('')}</div>
       <div class="footer-note"><button class="btn" id="resetAll" style="padding:3px 8px;font-size:12px">Delete all attempts</button></div>`;
     app.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => go('topic', b.dataset.topic));
     $('#resetAll').onclick = () => { if (confirm('Delete every attempt in every topic? This cannot be undone.')) { S.attempts = {}; save(); renderHome(); } };
@@ -436,6 +441,12 @@ table.att { width: 100%; border-collapse: collapse; font-size: 14px; }
     wire(t, a, review, q, list, idx);
   }
 
+  // Questions with a blank line show everything after it as device output in a terminal-style block.
+  function qTextHTML(text) {
+    const i = text.indexOf('\n\n');
+    if (i < 0) return `<p class="qtext">${esc(text)}</p>`;
+    return `<p class="qtext" data-full="${esc(text)}">${esc(text.slice(0, i))}</p><pre class="cli">${esc(text.slice(i + 2))}</pre>`;
+  }
   function questionHTML(q, a, review, idx, total) {
     const revealed = revealedFor(a, q);
     const resp = respOf(a, q);
@@ -489,7 +500,7 @@ table.att { width: 100%; border-collapse: collapse; font-size: 14px; }
         ${q.category !== undefined && !TOPICS.includes(parseRoute().t) ? `<span class="pill">${esc(q.category)}</span>` : ''}
         ${multi ? `<span class="pill">Choose ${q.correctAnswer.length}</span>` : ''}
         ${!review && !revealed && fill(q, resp) === 'full' ? '<span class="pill">Answer saved</span>' : ''}</div>
-      <p class="qtext">${esc(q.question)}</p>
+      ${qTextHTML(q.question)}
       ${img}${body}${result}
       <div class="actions">
         <button class="btn" id="prev" ${idx === 0 ? 'disabled' : ''}>← Previous</button>
